@@ -6,7 +6,7 @@ import io
 from typing import Optional
 
 st.set_page_config(
-    layout="centered",
+    layout="wide",
     page_title="Kalkulator Opłacalności Formy Opodatkowania",
     page_icon="📈",
     initial_sidebar_state='expanded'
@@ -14,53 +14,84 @@ st.set_page_config(
 
 with st.sidebar:
     st.image("kb_logo_tsp.png", width=250)
+
 # ==============================
 #           FUNKCJE
 # ==============================
 
 def oblicz_podatek_skala(dochod, ulgi=0, wspolne=False):
+    """
+    Skala podatkowa:
+    - 0% do 30 tys. zł
+    - 12% powyżej 30 tys. do 120 tys. zł (minus 3600 zł)
+    - 32% powyżej 120 tys. zł (dodajemy 10800 zł)
+    UWAGA: wspolne=True oznacza rozliczenie wspólne tylko dla skali.
+    """
     if wspolne:
-        dochod = dochod / 2
+        dochod = dochod / 2.0
+
     if dochod <= 30000:
         podatek = 0
     elif dochod <= 120000:
         podatek = dochod * 0.12 - 3600
     else:
         podatek = (dochod - 120000) * 0.32 + 10800
+
     podatek = max(podatek - ulgi, 0)
     if wspolne:
         return podatek * 2
     return podatek
 
-def oblicz_podatek_liniowy(dochod, ulgi=0, wspolne=False):
-    if wspolne:
-        dochod = dochod / 2
+
+def oblicz_podatek_liniowy(dochod, ulgi=0):
+    """
+    Podatek liniowy 19%. 
+    Wspólne rozliczenie nie jest dostępne w tej formie – usunięto param. wspolne.
+    """
+    if dochod < 0:
+        dochod = 0
     podatek = dochod * 0.19
     podatek = max(podatek - ulgi, 0)
-    if wspolne:
-        return podatek * 2
     return podatek
 
-def oblicz_ryczalt(przychody_czesciowe, ulgi=0, wspolne=False):
-    if wspolne:
-        przychody_czesciowe = [(kw / 2, st) for kw, st in przychody_czesciowe]
+
+def oblicz_ryczalt(przychody_czesciowe, ulgi=0):
+    """
+    Ryczałt od przychodów:
+    - Liste krotek (kwota, stawka)
+    - sumujemy kwota_i * stawka_i
+    - wspólne rozliczenie nie ma zastosowania przy ryczałcie (usunięto).
+    """
     podatek = 0
     for (kwota, stawka) in przychody_czesciowe:
         podatek += kwota * stawka
     podatek = max(podatek - ulgi, 0)
-    if wspolne:
-        return podatek * 2
     return podatek
 
+
 def oblicz_cit_klasyczny(dochod_spolki, maly_podatnik_spolka=False, dodatkowe_koszty=0):
+    """
+    CIT klasyczny: 9% (mały podatnik) lub 19%.
+    """
     if dochod_spolki < 0:
         return 0
-    return (dochod_spolki - dodatkowe_koszty) * (0.09 if maly_podatnik_spolka else 0.19)
+    dochod_opodatk = dochod_spolki - dodatkowe_koszty
+    if dochod_opodatk < 0:
+        dochod_opodatk = 0
+    stawka = 0.09 if maly_podatnik_spolka else 0.19
+    return dochod_opodatk * stawka
+
 
 def oblicz_cit_estonski(dochod_spolki, maly_podatnik_spolka=False, dodatkowe_koszty=0, przewidywana_wyplata=0):
+    """
+    CIT estoński (uproszczenie).
+    Jeśli brak wypłaty, brak podatku estońskiego.
+    """
     if dochod_spolki < 0:
-        return 0, ""
+        return 0, "Dochód ujemny, brak CIT estońskiego."
     dochod = dochod_spolki - dodatkowe_koszty
+    if dochod < 0:
+        dochod = 0
     if przewidywana_wyplata == 0:
         return 0, "Brak przewidywanej wypłaty. CIT estoński nie jest naliczany."
     if maly_podatnik_spolka:
@@ -68,14 +99,16 @@ def oblicz_cit_estonski(dochod_spolki, maly_podatnik_spolka=False, dodatkowe_kos
     else:
         return dochod * 0.20, "Estoński CIT (duży podatnik = 20%)"
 
+
 def oblicz_dywidenda_estonska(zysk_wyplacany, cit_zaplacony, maly_podatnik_spolka=False):
     """
-    Zwrot max(0, podatek_nominalny - odliczenie),
-    tak aby podatek nie był ujemny.
+    Mechanizm pomniejszenia PIT od dywidendy o 70% lub 90% zapłaconego CIT estońskiego.
+    PIT nominalnie 19%.
     """
     if zysk_wyplacany <= 0:
         return 0
     podatek_nominalny = zysk_wyplacany * 0.19
+
     if maly_podatnik_spolka:
         odliczenie = 0.90 * cit_zaplacony
     else:
@@ -83,13 +116,38 @@ def oblicz_dywidenda_estonska(zysk_wyplacany, cit_zaplacony, maly_podatnik_spolk
 
     return max(0, podatek_nominalny - odliczenie)
 
-def oblicz_podatek_od_wyplaty(rodzaj_wyplaty, zysk_wyplacany, maly_podatnik_spolka, cit_estonski):
+
+def oblicz_dywidenda_estonska_szczegolowa(zysk_wspolnika, cit_zaplacony, udzial_procent, maly_podatnik_spolka=False):
     """
-    Dodana obsługa tylko w przypadku dywidendy (jeśli cit_estonski),
-    wtedy liczymy oblicz_dywidenda_estonska. W innych wypłatach estoński CIT nie daje odliczenia.
+    Oblicza PIT od dywidendy w CIT estoński dla jednego wspólnika wg wzoru:
+      PIT_nominal = kwota_dywidendy * 0.19
+      Odliczenie = factor * ((udział_procent/100) * CIT_zaplacony)
+      PIT_final = PIT_nominal - Odliczenie, nie mniejsze niż 0.
+      
+    Przykład dla małego podatnika:
+      - Dywidenda: 50 000 zł → 50 000 * 0.19 = 9 500 zł PIT nominalnie
+      - CIT estoński: 100 000 zł * 10% = 10 000 zł
+      - Udział wspólnika: 50% → CIT przypadający: 10 000 * 0.5 = 5 000 zł
+      - Mechanizm odliczenia (90%): 0.90 * 5 000 zł = 4 500 zł
+      - Ostateczny PIT: 9 500 - 4 500 = 5 000 zł
+    """
+    if zysk_wspolnika <= 0:
+        return 0
+    pit_nominal = zysk_wspolnika * 0.19
+    factor = 0.90 if maly_podatnik_spolka else 0.70
+    odliczenie = factor * ((udzial_procent / 100) * cit_zaplacony)
+    pit_final = pit_nominal - odliczenie
+    return pit_final if pit_final > 0 else 0
+
+
+
+def oblicz_podatek_od_wyplaty(rodzaj_wyplaty, zysk_wyplacany, maly_podatnik_spolka, cit_estonski=False):
+    """
+    Zwraca (rodzaj, [stawki_podatku], ewentualna_dodatkowa_stawka_zdrowotna).
+    Multi-wypłaty będą obsługiwane w pętli.
     """
     if rodzaj_wyplaty == "Faktura JDG":
-        # do 120k → 12%, powyżej 120k → 19%
+        # Do 120k → 12%, powyżej 120k → 19% (uproszczenie)
         if zysk_wyplacany <= 120000:
             return "faktura_jdg", [0.12], None
         else:
@@ -97,40 +155,50 @@ def oblicz_podatek_od_wyplaty(rodzaj_wyplaty, zysk_wyplacany, maly_podatnik_spol
 
     if rodzaj_wyplaty == "świadczenia właścicielskie":
         return "skala", [0.12, 0.32], None
+
     elif rodzaj_wyplaty == "powołanie do zarządu":
+        # Skala + 9% składka? (uproszczenie)
         return "skala", [0.12, 0.32], 0.09
+
     elif rodzaj_wyplaty == "umowa o pracę":
+        # Skala + 9% składka? (uproszczenie)
         return "skala", [0.12, 0.32], 0.09
+
     elif rodzaj_wyplaty == "najem prywatny":
+        # Ryczałt [8.5, 12.5]
         return "ryczalt", [0.085, 0.125], None
+
     elif rodzaj_wyplaty == "dywidenda":
         if cit_estonski:
-            # odliczenie tylko przy dywidendzie (estoński CIT)
-            # (szczegółowy PIT liczony osobno w obliczeniach, 
-            #  tutaj do "podatek od wypłaty" na razie przekażemy 0. 
-            #  W finalnym kodzie i tak liczymy przez oblicz_dywidenda_estonska)
+            # osobno liczymy oblicz_dywidenda_estonska
             return "estoński CIT", [0], None
-        return "dywidenda", [0.19], None
+        else:
+            # Dywidenda = 19% PIT
+            return "dywidenda", [0.19], None
+
     else:
         # "inna forma (10%)"
         return "inne", [0.10], None
 
-# =========================================
-# Nowa, uproszczona funkcja obliczania ZUS
-# =========================================
+
 def oblicz_zus(
     typ_zusu: str,
     dochod: Optional[float] = None,
-    przychod: Optional[float] = None,
     forma_opodatkowania: Optional[str] = None
 ):
+    """
+    Wylicza składki roczne ZUS.
+    ### ZMIANA WG FEEDBACKU ###
+    Usuwamy minimalną składkę zdrowotną 3779,52 zł, bo doradca wskazywał 
+    że dotychczasowe wartości mogły generować nieścisłości.
+    """
     # Stałe składki społeczne (rocznie)
     if typ_zusu == "standardowy":
         skladka_spoleczna = 21287.52
     elif typ_zusu == "preferencyjny":
         skladka_spoleczna = 8080.64
     elif typ_zusu == "maly_zus_plus":
-        skladka_spoleczna = 14000
+        skladka_spoleczna = 14000  # uproszczenie
     elif typ_zusu == "zerowy":
         skladka_spoleczna = 0
     elif typ_zusu == "ulga_na_start":
@@ -138,36 +206,30 @@ def oblicz_zus(
     else:
         raise ValueError("Nieznany typ ZUS")
 
-    # Domyślnie brak składki zdrowotnej
     skladka_zdrowotna = 0
-
-    # Jeśli to JDG (forma_opodatkowania w [skala, liniowy, ryczałt]) - liczymy zdrowotną
     if forma_opodatkowania in ["skala", "liniowy", "ryczałt"]:
-        if dochod is None or dochod < 0:
-            realny_dochod = 0
-        else:
-            realny_dochod = dochod
-
+        if not dochod or dochod < 0:
+            dochod = 0
+        # Składka zdrowotna zależna od formy
         if forma_opodatkowania == "skala":
-            skladka_zdrowotna = realny_dochod * 0.09
+            skladka_zdrowotna = dochod * 0.09
         elif forma_opodatkowania == "liniowy":
-            skladka_zdrowotna = realny_dochod * 0.049
+            skladka_zdrowotna = dochod * 0.049
         elif forma_opodatkowania == "ryczałt":
-            if realny_dochod <= 60000:
+            if dochod <= 60000:
                 skladka_zdrowotna = 5033.52
-            elif realny_dochod <= 300000:
+            elif dochod <= 300000:
                 skladka_zdrowotna = 8389.20
             else:
                 skladka_zdrowotna = 15101.28
+        # W TEJ WERSJI USUWAMY MINIMUM: 
+        # if skladka_zdrowotna < 3779.52:
+        #     skladka_zdrowotna = 3779.52
 
-        if skladka_zdrowotna < 3779.52:
-            skladka_zdrowotna = 3779.52
-
-    calosc = skladka_spoleczna + skladka_zdrowotna
     return {
         "koszt_zus": round(skladka_spoleczna, 2),
         "skladka_zdrowotna": round(skladka_zdrowotna, 2),
-        "calosc": round(calosc, 2)
+        "calosc": round(skladka_spoleczna + skladka_zdrowotna, 2)
     }
 
 
@@ -176,39 +238,46 @@ def main():
 
     # ------------------------------
     #   PRZYCHODY, KOSZTY
+    #   ZMIANA WG FEEDBACKU #1:
+    #   Zamiast sliderów -> number_input
     # ------------------------------
-    with st.form("input_form"):
-        st.subheader("Przychody i Koszty")
-        przychody = st.slider(
-            "Przewidywane roczne przychody (zł)",
-            min_value=0,
-            max_value=70000000,
-            value=100000,
-            step=1000
-        )
-        koszty = st.slider(
-            "Przewidywane roczne koszty (zł)",
-            min_value=0,
-            max_value=70000000,
-            value=50000,
-            step=1000
-        )
-        dochod = max(przychody - koszty, 0)
+    st.subheader("Przychody i Koszty (roczne)")
 
-        submit_sliders = st.form_submit_button("Zatwierdź Przychody i Koszty")
-        if submit_sliders:
-            st.success(f"Przychody roczne: {przychody} zł")
-            st.success(f"Koszty roczne: {koszty} zł")
-            st.success(f"Dochód (brutto): {dochod} zł")
+    przychody = st.number_input(
+        "Przewidywane roczne przychody (zł)",
+        min_value=0,
+        max_value=100000000,
+        step=1000,
+        value=100000
+    )
+    koszty = st.number_input(
+        "Przewidywane roczne koszty (zł)",
+        min_value=0,
+        max_value=100000000,
+        step=1000,
+        value=50000
+    )
+
+    dochod = max(przychody - koszty, 0)
+
+    st.success(f"Przychody roczne: {przychody} zł")
+    st.success(f"Koszty roczne: {koszty} zł")
+    st.success(f"Dochód (brutto): {dochod} zł")
 
     # Koszty księgowości
-    st.subheader("Koszty księgowości")
+    # ZMIANA WG FEEDBACKU #2:
+    # Ustalamy step=100 lub dajemy wolne wpisy.
+    st.subheader("Koszty księgowości (zł/rok)")
     koszt_ksieg_jdg = st.number_input(
         "Koszt księgowości JDG (zł/rok)",
+        min_value=0.0,
+        step=100.0,
         value=2400.0
     )
     koszt_ksieg_spolka = st.number_input(
         "Koszt księgowości spółki (zł/rok)",
+        min_value=0.0,
+        step=100.0,
         value=4800.0
     )
 
@@ -221,6 +290,9 @@ def main():
     #   WYBÓR FORM OPODATKOWANIA (JDG)
     # ------------------------------
     st.header("Formy opodatkowania JDG")
+
+    # ZMIANA: wspólne rozliczenie ma sens tylko przy skali
+    # Nie ma przy liniowym i ryczałcie
     formy_jdg = st.multiselect(
         "Wybierz formy opodatkowania JDG:",
         ["Skala podatkowa", "Podatek liniowy", "Ryczałt"]
@@ -233,12 +305,13 @@ def main():
         value=1,
         min_value=1
     )
+
     ryczalt_data_jdg = []
     for i in range(int(liczba_linii_ryczalt_jdg)):
         col1, col2 = st.columns(2)
         with col1:
             kwota_ = st.number_input(
-                f"Przychód (JDG) {i+1} (zł)",
+                f"Przychód (JDG) dla stawki {i+1} (zł)",
                 value=float(przychody if i == 0 else 0),
                 step=1000.0,
                 key=f"rycz_kwota_jdg_{i}"
@@ -255,10 +328,23 @@ def main():
         stawka_ = procentowa_stawka_ / 100
         ryczalt_data_jdg.append((kwota_, stawka_))
 
+    # ZMIANA WG FEEDBACKU #6:
+    # Sprawdzamy, czy suma wpisanych przychodów ryczałtowych == przychody (lub się zbliża).
+    # Możemy ewentualnie ostrzegać:
+    suma_ryczalt = sum(k[0] for k in ryczalt_data_jdg)
+    if "Ryczałt" in formy_jdg:
+        if abs(suma_ryczalt - przychody) > 1e-6:
+            st.warning(
+                "Suma przychodów w poszczególnych stawkach ryczałtu "
+                f"({suma_ryczalt:.2f} zł) nie pokrywa się z całkowitymi przychodami "
+                f"({przychody:.2f} zł)."
+            )
+
     # ------------------------------
     #   WYBÓR SPÓŁEK PIT
     # ------------------------------
-    st.header("Spółki PIT")
+    st.header("Spółki PIT (np. cywilna, jawna)")
+
     spolki_pit = st.multiselect(
         "Wybierz spółki PIT do porównania:",
         ["Spółka Cywilna (PIT)", "Spółka Jawna (PIT)"]
@@ -267,13 +353,13 @@ def main():
     # ------------------------------
     #   WYBÓR SPÓŁEK CIT
     # ------------------------------
-    st.header("Spółki CIT")
+    st.header("Spółki CIT (z o.o., komandytowa)")
+
     spolki_cit = st.multiselect(
         "Wybierz spółki CIT do porównania:",
         ["Spółka z o.o. (CIT)", "Spółka Komandytowa (CIT)"]
     )
 
-    # Udziały
     st.subheader("Wspólnicy w spółce (łączny % = 100)")
     liczba_wspolnikow = st.number_input(
         "Liczba wspólników",
@@ -285,37 +371,39 @@ def main():
         value="50,50"
     )
 
-    # Dla spółek PIT – wybór formy opodatkowania (skala/liniowy/ryczałt)
-    st.subheader("Formy opodatkowania spółek PIT (jeśli wybrano powyżej)")
+    # Dla spółek PIT – wybór formy
+    st.subheader("Formy opodatkowania spółek PIT (jeśli wybrano)")
     formy_pit_spolek = {}
     for sp in spolki_pit:
         forma = st.selectbox(
             f"Forma opodatkowania dla {sp}",
-            ["skala", "liniowy", "ryczałt"],
+            ["skala", "liniowy", "ryczałt"],  # niby można
             key=f"form_opodatk_{sp}"
         )
         formy_pit_spolek[sp] = forma
 
-    ryczałt_dla_pit = st.number_input(
-        f"Stawka ryczałtu (dla spółki PIT w % , jeśli wybrano ryczałt)",
+    ryczalt_dla_pit = st.number_input(
+        "Stawka ryczałtu (dla spółki PIT w %, jeśli wybrano ryczałt)",
         value=8.5,
         min_value=0.0,
         max_value=100.0,
         step=0.1
     )
 
-    # CIT estoński (tylko jeśli dotyczy spółki z o.o.)
+    # CIT estoński
     st.subheader("CIT Estoński")
-    cit_estonski = st.checkbox("Czy chcesz zastosować CIT estoński dla spółki z o.o.?")
+    cit_estonski = st.checkbox("Zastosuj CIT estoński dla spółek CIT")
 
     # Mały czy duży podatnik
     st.subheader("Mały podatnik?")
     maly_podatnik_spolka = st.checkbox("Zaznacz, jeśli spółka jest małym podatnikiem")
 
-    # Rodzaj wypłaty ze spółki z o.o.
-    st.subheader("Rodzaj wypłaty ze spółki z o.o.")
-    rodzaj_wyplaty = st.selectbox(
-        "Rodzaj wypłaty",
+    # ZMIANA WG FEEDBACKU #3 i #4:
+    # Rodzaje wypłat ze spółki z o.o. - MULTISELECT
+    # Przewidywana wysokość - roczna czy miesięczna
+    st.subheader("Rodzaje wypłat ze spółek CIT")
+    rodzaje_wyplat = st.multiselect(
+        "Wybierz rodzaje wypłat",
         [
             "dywidenda",
             "powołanie do zarządu",
@@ -327,20 +415,29 @@ def main():
         ]
     )
 
-    # Szacowana wypłata ze spółki (z o.o.)
-    st.subheader("Szacowana wypłata ze spółki z o.o. (zł)")
-    wyplata_przewidywana = st.number_input(
-        "Przewidywana wartość wypłaty ze spółki (zł)",
-        value=0.0,
-        min_value=0.0,
-        step=1000.0
-    )
+    st.subheader("Okres wypłaty")
+    czy_miesieczna = st.radio("Czy kwota wypłaty będzie miesięczna czy roczna?", ("roczna", "miesięczna"))
+
+    wyplaty_dict = {}
+    for r in rodzaje_wyplat:
+        kwota = st.number_input(
+            f"Przewidywana kwota wypłaty ({r}) [zł]",
+            min_value=0.0,
+            step=1000.0,
+            value=0.0,
+            key=f"wyplata_{r}"
+        )
+        # jeśli użytkownik wybierze miesięczna → mnożymy ×12
+        if czy_miesieczna == "miesięczna":
+            kwota = kwota * 12
+        wyplaty_dict[r] = kwota
 
     # ------------------------------
     #   OPCJE DODATKOWE
     # ------------------------------
-    st.subheader("Opcje dodatkowe")
-    wspolne_rozliczenie = st.checkbox("Rozliczenie wspólne z niepracującym małżonkiem")
+    st.subheader("Opcje dodatkowe (tylko dla skali podatkowej)")
+    wspolne_rozliczenie = st.checkbox("Rozliczenie wspólne z niepracującym małżonkiem (tylko skala PIT)", value=False)
+
     ulgi_podatkowe = st.number_input(
         "Kwota ulg podatkowych (zł)",
         value=0.0,
@@ -348,30 +445,27 @@ def main():
         step=100.0
     )
 
-    # ----------------------------------------
-    # PRZYCISK "OBLICZ"
-    # ----------------------------------------
+    # PRZYCISK OBLICZ
     if st.button("Oblicz"):
         st.write("## Wyniki")
 
-        # -------------------------------
         # Parsowanie udziałów
-        # -------------------------------
         try:
             udzialy_list = [float(x.strip()) for x in udzialy_text.split(",")]
         except:
             st.error("Błędny format udziałów. Podaj procenty rozdzielone przecinkami.")
             udzialy_list = [100.0 / float(liczba_wspolnikow)] * int(liczba_wspolnikow)
 
-        if abs(sum(udzialy_list) - 100) > 0.01:
-            st.warning("Suma udziałów nie równa się 100%. Skaluję je proporcjonalnie do 100%.")
-            total = sum(udzialy_list)
-            udzialy_list = [u / total * 100 for u in udzialy_list]
+        sm = sum(udzialy_list)
+        if abs(sm - 100) > 0.01:
+            st.warning("Suma udziałów nie równa się 100%. Proporcjonalnie skaluję do 100%.")
+            udzialy_list = [u / sm * 100 for u in udzialy_list]
 
         # ------------------------------------
         # 1. Porównanie JDG
         # ------------------------------------
         st.write("### 1. Porównanie JDG")
+
         formy_jdg_list = []
         podatki_jdg_list = []
         dochod_netto_jdg_list = []
@@ -380,35 +474,61 @@ def main():
         if dochod_jdg_po_ksieg < 0:
             dochod_jdg_po_ksieg = 0
 
+        # SKALA
         if "Skala podatkowa" in formy_jdg:
-            pit_skala = oblicz_podatek_skala(dochod_jdg_po_ksieg, ulgi_podatkowe, wspolne_rozliczenie)
+            pit_skala = oblicz_podatek_skala(
+                dochod_jdg_po_ksieg,
+                ulgi_podatkowe if wspolne_rozliczenie else 0,
+                wspolne=wspolne_rozliczenie
+            )
             netto = dochod_jdg_po_ksieg - pit_skala
+            # ZUS
+            zus_res = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, forma_opodatkowania="skala")
+            net_after_zus = netto - zus_res["calosc"]
+            if net_after_zus < 0: 
+                net_after_zus = 0
+
             formy_jdg_list.append("JDG - Skala")
             podatki_jdg_list.append(pit_skala)
-            dochod_netto_jdg_list.append(netto)
+            dochod_netto_jdg_list.append(net_after_zus)
 
+        # Liniowy
         if "Podatek liniowy" in formy_jdg:
-            pit_lin = oblicz_podatek_liniowy(dochod_jdg_po_ksieg, ulgi_podatkowe, wspolne_rozliczenie)
+            pit_lin = oblicz_podatek_liniowy(dochod_jdg_po_ksieg, ulgi_podatkowe)
             netto = dochod_jdg_po_ksieg - pit_lin
+            # ZUS
+            zus_res = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, forma_opodatkowania="liniowy")
+            net_after_zus = netto - zus_res["calosc"]
+            if net_after_zus < 0:
+                net_after_zus = 0
+
             formy_jdg_list.append("JDG - Liniowy")
             podatki_jdg_list.append(pit_lin)
-            dochod_netto_jdg_list.append(netto)
+            dochod_netto_jdg_list.append(net_after_zus)
 
+        # Ryczałt
         if "Ryczałt" in formy_jdg:
-            pit_ryczalt = oblicz_ryczalt(ryczalt_data_jdg, ulgi_podatkowe, wspolne_rozliczenie)
-            netto = (dochod - koszt_ksieg_jdg) - pit_ryczalt
-            netto = max(netto, 0)
+            pit_ryczalt = oblicz_ryczalt(ryczalt_data_jdg, ulgi_podatkowe)
+            netto = dochod_jdg_po_ksieg - pit_ryczalt
+            if netto < 0:
+                netto = 0
+            # ZUS
+            zus_res = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, forma_opodatkowania="ryczałt")
+            net_after_zus = netto - zus_res["calosc"]
+            if net_after_zus < 0:
+                net_after_zus = 0
+
             formy_jdg_list.append("JDG - Ryczałt")
             podatki_jdg_list.append(pit_ryczalt)
-            dochod_netto_jdg_list.append(netto)
+            dochod_netto_jdg_list.append(net_after_zus)
 
         if len(formy_jdg_list) > 0:
             df_jdg = pd.DataFrame({
                 "Forma": formy_jdg_list,
-                "Podatek (zł)": podatki_jdg_list,
-                "Dochód netto (zł)": dochod_netto_jdg_list
+                "Podatek PIT (zł)": podatki_jdg_list,
+                "Dochód netto (po PIT i ZUS)": dochod_netto_jdg_list
             })
-            st.dataframe(df_jdg)
+            st.dataframe(df_jdg, use_container_width=True)
         else:
             df_jdg = pd.DataFrame()
             st.info("Nie wybrano form opodatkowania dla JDG")
@@ -417,6 +537,7 @@ def main():
         # 2. Spółki PIT
         # ------------------------------------
         st.write("### 2. Spółki PIT")
+
         all_sp_pit_tables = {}
         dochod_spolki_pit = przychody - koszty - koszt_ksieg_spolka
         if dochod_spolki_pit < 0:
@@ -430,7 +551,7 @@ def main():
             pit_sum = 0
 
             if forma_opod == "ryczałt":
-                stawka = ryczałt_dla_pit / 100
+                stawka = ryczalt_dla_pit / 100
                 pit_spolki_rycz = dochod_spolki_pit * stawka - ulgi_podatkowe
                 pit_spolki_rycz = max(pit_spolki_rycz, 0)
                 pit_sum = pit_spolki_rycz
@@ -441,424 +562,458 @@ def main():
                         "Wspólnik": f"Wspólnik {i+1} ({udz:.1f}%)",
                         "Podatek PIT (zł)": round(pit_wsp, 2)
                     })
-            else:
+            elif forma_opod == "skala":
+                # Skala PIT, ewentualnie wspolne_rozliczenie?
+                # Dla spółek PIT przy wspólnikach raczej każdy rozlicza się osobno.
+                # Kod tu liczy prosto:
                 for i, udz in enumerate(udzialy_list):
                     czesc_wsp = dochod_spolki_pit * (udz / 100)
-                    if forma_opod == "skala":
-                        pit_wsp = oblicz_podatek_skala(czesc_wsp, ulgi_podatkowe / liczba_wspolnikow, wspolne_rozliczenie)
-                    elif forma_opod == "liniowy":
-                        pit_wsp = oblicz_podatek_liniowy(czesc_wsp, ulgi_podatkowe / liczba_wspolnikow, wspolne_rozliczenie)
-                    else:
-                        pit_wsp = 0
+                    pit_wsp = oblicz_podatek_skala(czesc_wsp, ulgi_podatkowe / liczba_wspolnikow, False)
                     pit_sum += pit_wsp
                     data_rows.append({
                         "Wspólnik": f"Wspólnik {i+1} ({udz:.1f}%)",
                         "Podatek PIT (zł)": round(pit_wsp, 2)
                     })
+            elif forma_opod == "liniowy":
+                # Podatek 19%
+                for i, udz in enumerate(udzialy_list):
+                    czesc_wsp = dochod_spolki_pit * (udz / 100)
+                    pit_wsp = oblicz_podatek_liniowy(czesc_wsp, ulgi_podatkowe / liczba_wspolnikow)
+                    pit_sum += pit_wsp
+                    data_rows.append({
+                        "Wspólnik": f"Wspólnik {i+1} ({udz:.1f}%)",
+                        "Podatek PIT (zł)": round(pit_wsp, 2)
+                    })
+            else:
+                pass
 
             zysk_netto_spolki = dochod_spolki_pit - pit_sum
-            zysk_netto_spolki = max(zysk_netto_spolki, 0)
+            if zysk_netto_spolki < 0:
+                zysk_netto_spolki = 0
             data_rows.append({
                 "Wspólnik": "Zysk NETTO spółki (po PIT)",
                 "Podatek PIT (zł)": round(zysk_netto_spolki, 2)
             })
 
             df_sp_pit = pd.DataFrame(data_rows)
-            st.dataframe(df_sp_pit)
+            st.dataframe(df_sp_pit, use_container_width=True)
             all_sp_pit_tables[sp] = df_sp_pit
 
         # ------------------------------------
-        # 3. Spółki CIT (rozdzielone)
+        # 3. Spółki CIT
         # ------------------------------------
         st.write("### 3. Spółki CIT")
 
         zoo_rows = []
-        komandytowa_rows = []
+        df_zoo = pd.DataFrame()  # sp. z o.o.
+        df_komandytowa = pd.DataFrame()  # sp. komandyt.
 
-        for sp in spolki_cit:
-            if sp == "Spółka z o.o. (CIT)":
-                dodatkowe_koszty_cit = 0
-                if rodzaj_wyplaty not in ["dywidenda"]:
-                    dodatkowe_koszty_cit = wyplata_przewidywana
 
-                dochod_spolki_cit = przychody - koszty - koszt_ksieg_spolka - dodatkowe_koszty_cit
-                if dochod_spolki_cit < 0:
-                    dochod_spolki_cit = 0
+        print(udzialy_list)
+        # 3a) Spółka z o.o.
+        if "Spółka z o.o. (CIT)" in spolki_cit:
+            # Suma wypłat
+            suma_wyplat = sum(wyplaty_dict.values())
 
-                if cit_estonski:
-                    cit_zaplacony, info_cit = oblicz_cit_estonski(
-                        dochod_spolki_cit,
-                        maly_podatnik_spolka,
-                        dodatkowe_koszty_cit,
-                        wyplata_przewidywana
-                    )
-                    zysk_po_cit = dochod_spolki_cit - cit_zaplacony
-                    zysk_po_cit = max(zysk_po_cit, 0)
+            # Dla CIT klasycznego od dochodu odejmujemy
+            # jedynie te wypłaty, które są KOSZTEM SPÓŁKI
+            # Według uproszczeń w kodzie: 
+            # - powołanie do zarządu / umowa o pracę => tak (koszt)
+            # - dywidenda => nie
+            # - najem prywatny => to zależy, w uproszczeniu pomijamy
+            # itp.
 
-                    # Tylko dywidenda pozwala na odliczenie → oblicz_dywidenda_estonska
-                    pit_wypl = 0
-                    if rodzaj_wyplaty == "dywidenda":
-                        pit_wypl = oblicz_dywidenda_estonska(wyplata_przewidywana, cit_zaplacony, maly_podatnik_spolka)
-                    else:
-                        # w estońskim CIT jeżeli wypłata nie jest dywidendą → 
-                        # brak odliczeń, normalne 19%? czy 12/32%? 
-                        # w uproszczeniu można by uznać, że powinna być opodatkowana
-                        # tak jak w "zwykłym" PIT, ale to zależy od interpretacji
-                        # Tu, dla prostoty, przyjmijmy 19%:
-                        pit_wypl = wyplata_przewidywana * 0.19
 
-                    podatki_lacznie = cit_zaplacony + pit_wypl
-                    zysk_netto = zysk_po_cit - wyplata_przewidywana
-                    if zysk_netto < 0:
-                        zysk_netto = 0
 
-                    # Zysk na rękę wspólników = wypłata - podatek od wypłaty
-                    zysk_wspolnicy_netto = wyplata_przewidywana - pit_wypl
-                    if zysk_wspolnicy_netto < 0:
-                        zysk_wspolnicy_netto = 0
 
-                    zoo_rows.append({
-                        "Spółka": "Spółka z o.o. (estoński CIT)",
-                        "podatek CIT": round(cit_zaplacony, 2),
-                        "podatek od wypłaty": round(pit_wypl, 2),
-                        "podatki łącznie": round(podatki_lacznie, 2),
-                        "zysk netto spółki": round(zysk_netto, 2),
-                        "zysk na rękę wspólników": round(zysk_wspolnicy_netto, 2)
-                    })
-                else:
-                    cit_klasyczny_val = oblicz_cit_klasyczny(
-                        dochod_spolki_cit,
-                        maly_podatnik_spolka,
-                        dodatkowe_koszty_cit
-                    )
-                    zysk_po_cit = dochod_spolki_cit - cit_klasyczny_val
-                    if zysk_po_cit < 0:
-                        zysk_po_cit = 0
+            koszty_wyplat = 0
+            for rodz in rodzaje_wyplat:
+                if rodz in ["powołanie do zarządu", "umowa o pracę"]:
+                    koszty_wyplat += wyplaty_dict[rodz]
+                # reszta w uproszczeniu nie pomniejsza CIT
 
-                    rodzaj, stawki, skladka_zdrowotna = oblicz_podatek_od_wyplaty(
-                        rodzaj_wyplaty,
-                        wyplata_przewidywana,
-                        maly_podatnik_spolka,
-                        cit_estonski=False
-                    )
+            dochod_spolki_cit = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
+            if dochod_spolki_cit < 0:
+                dochod_spolki_cit = 0
 
-                    pit_od_wypl = 0
-                    if rodzaj == "skala":
-                        if wyplata_przewidywana <= 120000:
-                            pit_od_wypl = wyplata_przewidywana * stawki[0]
-                        else:
-                            pit_od_wypl = 120000 * stawki[0] + (wyplata_przewidywana - 120000) * stawki[1]
-                        if skladka_zdrowotna:
-                            pit_od_wypl += wyplata_przewidywana * skladka_zdrowotna
-                    elif rodzaj == "ryczalt":
-                        if wyplata_przewidywana <= 100000:
-                            pit_od_wypl = wyplata_przewidywana * stawki[0]
-                        else:
-                            pit_od_wypl = 100000 * stawki[0] + (wyplata_przewidywana - 100000) * stawki[1]
-                    elif rodzaj == "dywidenda":
-                        pit_od_wypl = wyplata_przewidywana * stawki[0]
-                    elif rodzaj == "faktura_jdg":
-                        pit_od_wypl = wyplata_przewidywana * stawki[0]
-                    else:
-                        pit_od_wypl = wyplata_przewidywana * stawki[0]
-
-                    podatki_lacznie = cit_klasyczny_val + pit_od_wypl
-                    zysk_netto = zysk_po_cit - wyplata_przewidywana
-                    if zysk_netto < 0:
-                        zysk_netto = 0
-
-                    # Nowa kolumna: Zysk na rękę wspólników
-                    zysk_wspolnicy_netto = wyplata_przewidywana - pit_od_wypl
-                    if zysk_wspolnicy_netto < 0:
-                        zysk_wspolnicy_netto = 0
-
-                    zoo_rows.append({
-                        "Spółka": "Spółka z o.o. (klasyczny CIT)",
-                        "podatek CIT": round(cit_klasyczny_val, 2),
-                        "podatek od wypłaty": round(pit_od_wypl, 2),
-                        "podatki łącznie": round(podatki_lacznie, 2),
-                        "zysk netto spółki": round(zysk_netto, 2),
-                        "zysk na rękę wspólników": round(zysk_wspolnicy_netto, 2)
-                    })
-
-            elif sp == "Spółka Komandytowa (CIT)":
-                # Uwzględniamy małego podatnika (9%) lub 19%
-                stawka_cit_kom = 0.09 if maly_podatnik_spolka else 0.19
-
-                dochod_kom = przychody - koszty - koszt_ksieg_spolka
-                if dochod_kom < 0:
-                    dochod_kom = 0
-
-                cit_kom = dochod_kom * stawka_cit_kom
-                zysk_po_cit = dochod_kom - cit_kom
+            if cit_estonski:
+                # CIT Estoński
+                cit_zaplacony, info_esto = oblicz_cit_estonski(
+                    dochod_spolki_cit,
+                    maly_podatnik_spolka,
+                    0,  # inne koszty -> już ujęte
+                    suma_wyplat
+                )
+                zysk_po_cit = dochod_spolki_cit - cit_zaplacony
                 if zysk_po_cit < 0:
                     zysk_po_cit = 0
 
-                # Komplementariusz i komandytariusze
-                idx_komplementariusz = 0
-                max_udzial = max(udzialy_list)
-                for i, udz in enumerate(udzialy_list):
-                    if udz == max_udzial:
-                        idx_komplementariusz = i
-                        break
+                # PIT od wypłat
+                total_pit_od_wyplat = 0
+                for rodz, kwota_wyp in wyplaty_dict.items():
+                    # Tylko dywidenda ma oblicz_dywidenda_estonska
+                    if rodz == "dywidenda":
+                        # Dla każdej wypłaty dywidendy obliczamy podatek dla każdego wspólnika osobno
+                        for i, udzial in enumerate(udzialy_list):
+                            # Obliczamy część dywidendy przypadającą na danego wspólnika
+                            dywidenda_wspolnika = kwota_wyp
+                            pit_dyw = oblicz_dywidenda_estonska_szczegolowa(
+                                dywidenda_wspolnika,      # kwota dywidendy dla wspólnika
+                                cit_zaplacony,            # całkowity CIT zapłacony przez spółkę
+                                udzial,             # udział wspólnika jako ułamek (np. 50% → 0.5)
+                                maly_podatnik_spolka
+                            )
+                            total_pit_od_wyplat += pit_dyw
+                            
+                    else:
+                        # W estońskim CIT, wg uproszczenia,
+                        # reszta opodatkowana 19% (kod tak przyjął).
+                        total_pit_od_wyplat += kwota_wyp * 0.19
 
-                rows_kom = []
-                pit_total = 0
+                podatki_lacznie = cit_zaplacony + total_pit_od_wyplat
+                zysk_netto_spolki = zysk_po_cit  # co w spółce zostaje
+                # zysk wspólników =  (suma wypłat) - (pit od tych wypłat)
+                zysk_wspolnicy_na_reke = suma_wyplat - total_pit_od_wyplat
+                if zysk_wspolnicy_na_reke < 0:
+                    zysk_wspolnicy_na_reke = 0
 
-                for i, udz in enumerate(udzialy_list):
-                    kwota_zysku = zysk_po_cit * (udz / 100.0)
-                    pit_wsp = kwota_zysku * 0.19  # stawka PIT 19%
-
-                    if i == idx_komplementariusz:
-                        # odliczenie CIT
-                        odliczenie = cit_kom * (udz / 100.0)
-                        pit_wsp = pit_wsp - odliczenie
-                        if pit_wsp < 0:
-                            pit_wsp = 0
-
-                    kwota_netto = kwota_zysku - pit_wsp
-                    pit_total += pit_wsp
-
-                    rows_kom.append({
-                        "Wspólnik": f"Wspólnik {i+1} {'(Komplementariusz)' if i==idx_komplementariusz else '(Komandytariusz)'}",
-                        "Udział %": udz,
-                        "Zysk przed PIT": round(kwota_zysku, 2),
-                        "Podatek PIT (19%)": round(pit_wsp, 2),
-                        "Zysk netto": round(kwota_netto, 2)
-                    })
-
-                rows_kom.append({
-                    "Wspólnik": "Spółka",
-                    "Udział %": 100.0,
-                    "Zysk przed PIT": round(zysk_po_cit, 2),
-                    "Podatek PIT (19%)": round(pit_total, 2),
-                    "Zysk netto": round(zysk_po_cit - pit_total, 2)
+                zoo_rows.append({
+                    "Spółka": "Spółka z o.o. (estoński CIT)",
+                    "podatek CIT": round(cit_zaplacony, 2),
+                    "podatek od wypłat (PIT)": round(total_pit_od_wyplat, 2),
+                    "podatki łącznie": round(podatki_lacznie, 2),
+                    "zysk spółki po CIT": round(zysk_netto_spolki, 2),
+                    "zysk na rękę wspólników": round(zysk_wspolnicy_na_reke, 2)
                 })
-
-                # Dodajemy kolumnę z podatkiem CIT spółki
-                # (Można dodać w postaci osobnego wiersza lub kolumny)
-                # Tu dodajemy kolumnę "Podatek CIT"
-                df_kom = pd.DataFrame(rows_kom)
-                df_kom["Podatek CIT"] = round(cit_kom, 2)
-                komandytowa_rows = df_kom.to_dict("records")  # do wyświetlenia
-
-        # Wyświetlenie: Spółka z o.o.
-        if len(zoo_rows) > 0:
-            df_zoo = pd.DataFrame(zoo_rows)
-            st.subheader("Spółka z o. o.")
-            st.dataframe(df_zoo)
-        else:
-            df_zoo = pd.DataFrame()
-
-        # Wyświetlenie: Spółka komandytowa
-        if len(komandytowa_rows) > 0:
-            df_komandytowa = pd.DataFrame(komandytowa_rows)
-            st.subheader("Spółka komandytowa")
-            st.dataframe(df_komandytowa)
-        else:
-            df_komandytowa = pd.DataFrame()
-
-        # -------------------------------------------
-        # TABELA ZUS i TABELA FINALNA
-        # -------------------------------------------
-        st.subheader("Tabelki podsumowujące")
-
-        zus_table_rows = []
-        final_table_rows = []
-
-        # --- 1) JDG
-        for i, nazwa_formy in enumerate(formy_jdg_list):
-            pit_val = podatki_jdg_list[i]
-            net_no_zus = dochod_netto_jdg_list[i]
-            if "Skala" in nazwa_formy:
-                fop = "skala"
-            elif "Liniowy" in nazwa_formy:
-                fop = "liniowy"
-            elif "Ryczałt" in nazwa_formy:
-                fop = "ryczałt"
             else:
-                fop = None
+                # CIT klasyczny
+                cit_klasyczny_val = oblicz_cit_klasyczny(
+                    dochod_spolki_cit,
+                    maly_podatnik_spolka,
+                    0
+                )
+                zysk_po_cit = dochod_spolki_cit - cit_klasyczny_val
+                if zysk_po_cit < 0:
+                    zysk_po_cit = 0
 
-            zus_jdg = oblicz_zus(typ_zusu, dochod=dochod_jdg_po_ksieg, forma_opodatkowania=fop)
-            koszt_zus_jdg = zus_jdg["calosc"]
+                # PIT od wypłat
+                total_pit_od_wyplat = 0
+                for rodz, kwota_wyp in wyplaty_dict.items():
+                    rodzaj, stawki, skladka_zdrow = oblicz_podatek_od_wyplaty(
+                        rodz, kwota_wyp, maly_podatnik_spolka, cit_estonski=False
+                    )
+                    pit_local = 0
+                    if rodzaj == "skala":
+                        # sumarycznie liczymy
+                        # do 120k 12%, pow. 120k 32%
+                        if kwota_wyp <= 120000:
+                            pit_local = kwota_wyp * stawki[0]
+                        else:
+                            pit_local = 120000 * stawki[0] + (kwota_wyp - 120000) * stawki[1]
+                        if skladka_zdrow:
+                            pit_local += kwota_wyp * skladka_zdrow
+                    elif rodzaj == "ryczalt":
+                        if kwota_wyp <= 100000:
+                            pit_local = kwota_wyp * stawki[0]
+                        else:
+                            pit_local = 100000 * stawki[0] + (kwota_wyp - 100000) * stawki[1]
+                    elif rodzaj == "dywidenda":
+                        pit_local = kwota_wyp * stawki[0]
+                        # ZMIANA WG FEEDBACKU:
+                        # Zwolnienie 50% do 60k rocznie – tzw. PIT-0 dla dywidend 
+                        # (dla akcjonariuszy, do 60k).
+                        # Tu uproszczenie: 
+                        # 1) obliczamy najpierw kwotę zwolnienia (50% kwoty, max 60k)
+                        # 2) odejmujemy od kwoty_wyp
+                        # 3) od tego liczymy 19%
+                        # Przykład: 200k -> 60k zwolnione -> opodatk. 140k
+                        base = kwota_wyp
+                        possible_exempt = 0.5 * base
+                        if possible_exempt > 60000:
+                            possible_exempt = 60000
+                        opodatkowana_podstawa = base - possible_exempt
+                        if opodatkowana_podstawa < 0:
+                            opodatkowana_podstawa = 0
+                        pit_local = opodatkowana_podstawa * 0.19
 
-            net_after_zus = net_no_zus - koszt_zus_jdg
-            if net_after_zus < 0:
-                net_after_zus = 0
+                    elif rodzaj == "faktura_jdg":
+                        pit_local = kwota_wyp * stawki[0]
+                    else:
+                        # inne
+                        pit_local = kwota_wyp * stawki[0]
 
-            # Zysk wspólników na rękę = zysk po ZUS
-            # (bo JDG -> to właściciel, nie ma oddzielnego podziału)
-            zysk_wspolnikow_na_reke = net_after_zus
+                    total_pit_od_wyplat += pit_local
 
-            zus_table_rows.append({
-                "Forma": nazwa_formy,
-                "Roczne obciążenie ZUS": round(koszt_zus_jdg, 2),
-                "Zysk przed ZUS": round(net_no_zus, 2),
-                "Zysk po ZUS": round(net_after_zus, 2)
-            })
-            final_table_rows.append({
-                "Forma": nazwa_formy,
-                "Dochód przed podatkiem": round(dochod_jdg_po_ksieg, 2),
-                "Całkowite obciążenie podatkowe": round(pit_val, 2),
-                "Koszt ZUS": round(koszt_zus_jdg, 2),
-                "Zysk na rękę spółki": round(net_after_zus, 2),
-                "Zysk wspólników na rękę": round(zysk_wspolnikow_na_reke, 2)
-            })
+                podatki_lacznie = cit_klasyczny_val + total_pit_od_wyplat
+                zysk_netto_spolki = zysk_po_cit
+                if zysk_netto_spolki < 0:
+                    zysk_netto_spolki = 0
+                zysk_wspolnicy_na_reke = suma_wyplat - total_pit_od_wyplat
+                if zysk_wspolnicy_na_reke < 0:
+                    zysk_wspolnicy_na_reke = 0
 
-        # --- 2) Spółki PIT
-        for sp in spolki_pit:
-            forma_opod = formy_pit_spolek[sp]
-            df_sp_pit = all_sp_pit_tables.get(sp)
-            if df_sp_pit is not None and not df_sp_pit.empty:
-                zysk_netto_sp = float(df_sp_pit.iloc[-1]["Podatek PIT (zł)"])  # wiersz 'Zysk NETTO spółki (po PIT)'
-                zus_sp_pit = oblicz_zus(typ_zusu, dochod=dochod_spolki_pit, forma_opodatkowania=forma_opod)
-                koszt_zus_sp_pit = zus_sp_pit["calosc"]
-
-                zysk_po_zus = zysk_netto_sp - koszt_zus_sp_pit
-                if zysk_po_zus < 0:
-                    zysk_po_zus = 0
-
-                # Policzmy sumę PIT
-                pit_sum_local = 0
-                for i in range(len(df_sp_pit) - 1):
-                    pit_sum_local += float(df_sp_pit.iloc[i]["Podatek PIT (zł)"])
-
-                # Dla spółki PIT zysk wspólników na rękę = zysk po ZUS
-                zus_table_rows.append({
-                    "Forma": f"{sp} ({forma_opod})",
-                    "Roczne obciążenie ZUS": round(koszt_zus_sp_pit, 2),
-                    "Zysk przed ZUS": round(zysk_netto_sp, 2),
-                    "Zysk po ZUS": round(zysk_po_zus, 2)
+                zoo_rows.append({
+                    "Spółka": "Spółka z o.o. (klasyczny CIT)",
+                    "podatek CIT": round(cit_klasyczny_val, 2),
+                    "podatek od wypłat (PIT)": round(total_pit_od_wyplat, 2),
+                    "podatki łącznie": round(podatki_lacznie, 2),
+                    "zysk netto spółki": round(zysk_netto_spolki, 2),
+                    "zysk na rękę wspólników": round(zysk_wspolnicy_na_reke, 2)
                 })
 
-                final_table_rows.append({
-                    "Forma": f"{sp} ({forma_opod})",
-                    "Dochód przed podatkiem": round(dochod_spolki_pit, 2),
-                    "Całkowite obciążenie podatkowe": round(pit_sum_local, 2),
-                    "Koszt ZUS": round(koszt_zus_sp_pit, 2),
-                    "Zysk na rękę spółki": round(zysk_po_zus, 2),
-                    "Zysk wspólników na rękę": round(zysk_po_zus, 2)  # identyczny
+            df_zoo = pd.DataFrame(zoo_rows)
+            st.subheader("Wyniki - Spółka z o.o.")
+            st.dataframe(df_zoo, use_container_width=True)
+
+    
+        # 3b) Spółka komandytowa (CIT)
+        # ===== ZAMIENIONY FRAGMENT DLA SPÓŁKI KOMANDYTOWEJ (CIT) =====
+        if "Spółka Komandytowa (CIT)" in spolki_cit:
+            # Ujęcie kosztów wypłat (dla wybranych rodzajów wypłat)
+            koszty_wyplat = 0
+            for rodz in rodzaje_wyplat:
+                if rodz in ["powołanie do zarządu", "umowa o pracę"]:
+                    koszty_wyplat += wyplaty_dict[rodz]
+            dochod_kom = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
+            if dochod_kom < 0:
+                dochod_kom = 0
+
+            # Wybór CIT estońskiego lub klasycznego – tak jak dla sp. z o.o.
+            if cit_estonski:
+                suma_wyplat = sum(wyplaty_dict.values())
+                cit_kom, info_esto = oblicz_cit_estonski(
+                    dochod_kom,
+                    maly_podatnik_spolka,
+                    0,
+                    suma_wyplat
+                )
+            else:
+                stawka_cit_kom = 0.09 if maly_podatnik_spolka else 0.19
+                cit_kom = dochod_kom * stawka_cit_kom
+
+            # Obliczenie zysku po CIT (pozostającego w spółce)
+            zysk_po_cit = dochod_kom - cit_kom
+            if zysk_po_cit < 0:
+                zysk_po_cit = 0
+
+            # Ustalamy, który wspólnik jest komplementariuszem – ten o największym udziale
+            idx_komplementariusz = np.argmax(udzialy_list)
+
+            # Podział wypłat: zakładamy, że wypłaty (ze wszystkich rodzajów) są dystrybuowane proporcjonalnie wg udziałów.
+            # Dla każdej wypłaty stosujemy:
+            #   - Dla **dywidendy**:
+            #         * Komplementariusz: naliczenie 19% PIT od wypłaty, z odliczeniem CIT (przypisanego proporcjonalnie).
+            #         * Komandytariusze: mechanizm 50% zwolnienia – czyli 50% wypłaty zwalniamy (maks. do 60 000 zł),
+            #           a od reszty naliczamy 19% PIT.
+            #   - Dla innych rodzajów wypłat: analogicznie – tylko komplementariusz otrzymuje odliczenie CIT,
+            #     komandytariusze korzystają z 50% zwolnienia.
+            partner_pit = [0] * len(udzialy_list)
+            partner_gross = [0] * len(udzialy_list)
+            for rodz, kwota_wyp in wyplaty_dict.items():
+                for i, udz in enumerate(udzialy_list):
+                    payout = kwota_wyp * (udz / 100.0)
+                    partner_gross[i] += payout
+                    if rodz == "dywidenda":
+                        if i == idx_komplementariusz:
+                            # Dla komplementariusza: stosujemy CIT odliczenie – nie stosujemy mechanizmu 50% zwolnienia
+                            pit_value = payout * 0.19 - (cit_kom * (udz / 100.0))
+                            pit_value = max(pit_value, 0)
+                        else:
+                            # Dla komandytariuszy: stosujemy mechanizm 50% zwolnienia (maks. 60 000 zł)
+                            exemption = min(0.5 * payout, 60000)
+                            taxable = payout - exemption
+                            pit_value = taxable * 0.19
+                        partner_pit[i] += pit_value
+                    else:
+                        # Dla pozostałych rodzajów wypłat – analogicznie:
+                        if i == idx_komplementariusz:
+                            pit_value = payout * 0.19 - (cit_kom * (udz / 100.0))
+                            pit_value = max(pit_value, 0)
+                        else:
+                            exemption = min(0.5 * payout, 60000)
+                            taxable = payout - exemption
+                            pit_value = taxable * 0.19
+                        partner_pit[i] += pit_value
+
+            total_pit_od_wyplat = sum(partner_pit)
+            podatki_lacznie = cit_kom + total_pit_od_wyplat
+            suma_wyplat = sum(wyplaty_dict.values())
+            zysk_spolki_netto = zysk_po_cit  # w spółce pozostaje zysk po CIT
+            zysk_na_reke = suma_wyplat - total_pit_od_wyplat
+            if zysk_na_reke < 0:
+                zysk_na_reke = 0
+
+            # Budujemy tabelę wyników – szczegółowo dla poszczególnych wspólników
+            rows_kom = []
+            for i, udz in enumerate(udzialy_list):
+                net = partner_gross[i] - partner_pit[i]
+                role = "Komplementariusz" if i == idx_komplementariusz else "Komandytariusz"
+                rows_kom.append({
+                    "Wspólnik": f"Wspólnik {i+1} ({role})",
+                    "Udział %": udz,
+                    "Wypłata brutto": round(partner_gross[i], 2),
+                    "Podatek PIT (zł)": round(partner_pit[i], 2),
+                    "Wypłata netto": round(net, 2)
                 })
 
-        # --- 3) Spółka z o.o.
-        if not zoo_rows.empty if hasattr(zoo_rows, 'empty') else False:
-            # jeżeli zoo_rows byłby DataFrame, ale jest listą. 
-            # My zapisaliśmy do df_zoo: 
-            pass
+            zysk_przed_podatkiem = cit_kom + zysk_spolki_netto
+            df_komandytowa = pd.DataFrame(rows_kom)
+            df_komandytowa["Podatek CIT"] = round(cit_kom, 2)
+            df_sp_koman = {
+                'Podatek CIT': [round(cit_kom, 2)],
+                'Zysk po CIT': [round(zysk_spolki_netto, 2)]
+            }
 
+            st.subheader("Wyniki - Spółka Komandytowa (CIT)" + (" (estoński)" if cit_estonski else " (klasyczny)"))
+            st.dataframe(df_sp_koman, use_container_width=True)
+
+            st.subheader("Komplementariusz i Komandytariusz")
+            st.dataframe(df_komandytowa[["Wspólnik", "Udział %", "Wypłata brutto", "Podatek PIT (zł)", "Wypłata netto"]], use_container_width=True)
+        # ===== KONIEC ZAMIENIONEGO FRAGMENTU =====
+
+
+
+        # -------------------------
+        # Tabela podsumowująca (opcjonalnie)
+        # -------------------------
+        st.markdown("### (Opcjonalne) Porównanie zbiorcze")
+
+        # --- DODATKOWY BLOK: Podsumowanie zbiorcze i wykresy ---
+
+        # Inicjujemy listę na dane podsumowujące
+        summary_data = []
+
+        # 1. Podsumowanie dla form JDG
+        if 'JDG - Skala' in formy_jdg_list:
+            zus_skala = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, "skala")
+            summary_data.append({
+                "Forma": "JDG - Skala",
+                "Zysk brutto": dochod_jdg_po_ksieg,
+                "Podatek CIT": 0,
+                "Podatek PIT": pit_skala,
+                "Podatki Łącznie": pit_skala,
+                "ZUS": zus_skala["koszt_zus"],
+                "Składka Zdrowotna": zus_skala["skladka_zdrowotna"],
+                "Zysk Netto Działalności": dochod_jdg_po_ksieg-pit_skala - zus_skala["koszt_zus"] - zus_skala["skladka_zdrowotna"],  # dla JDG zysk netto = zysk na rękę
+                "Zysk na rękę wspólników": dochod_jdg_po_ksieg-pit_skala - zus_skala["koszt_zus"] - zus_skala["skladka_zdrowotna"]
+            })
+
+        if 'JDG - Liniowy' in formy_jdg_list:
+            zus_liniowy = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, "liniowy")
+            summary_data.append({
+                "Forma": "JDG - Liniowy",
+                "Zysk brutto": dochod_jdg_po_ksieg,
+                "Podatek CIT": 0,
+                "Podatek PIT": pit_lin,
+                "Podatki Łącznie": pit_lin,
+                "ZUS": zus_liniowy["koszt_zus"],
+                "Składka Zdrowotna": zus_liniowy["skladka_zdrowotna"],
+                "Zysk Netto Działalności": dochod_jdg_po_ksieg-pit_lin - zus_liniowy["koszt_zus"] - zus_liniowy["skladka_zdrowotna"],  
+                "Zysk na rękę wspólników": dochod_jdg_po_ksieg-pit_lin - zus_liniowy["koszt_zus"] - zus_liniowy["skladka_zdrowotna"]
+            })
+
+        if 'JDG - Ryczałt' in formy_jdg_list:
+            zus_rycz = oblicz_zus(typ_zusu, dochod_jdg_po_ksieg, "ryczałt")
+            summary_data.append({
+                "Forma": "JDG - Ryczałt",
+                "Zysk brutto": dochod_jdg_po_ksieg,
+                "Podatek CIT": 0,
+                "Podatek PIT": pit_ryczalt,
+                "Podatki Łącznie": pit_ryczalt,
+                "ZUS": zus_rycz["koszt_zus"],
+                "Składka Zdrowotna": zus_rycz["skladka_zdrowotna"],
+                "Zysk Netto Działalności": dochod_jdg_po_ksieg-pit_ryczalt - zus_rycz["koszt_zus"] - zus_rycz["skladka_zdrowotna"],
+                "Zysk na rękę wspólników": dochod_jdg_po_ksieg-pit_ryczalt - zus_rycz["koszt_zus"] - zus_rycz["skladka_zdrowotna"]
+            })
+
+        # 2. Podsumowanie dla spółek PIT
+        # (Dla każdej spółki PIT korzystamy z tabeli zapisanej w all_sp_pit_tables)
+        for sp, df_pit in all_sp_pit_tables.items():
+            # Z tabeli wybieramy wiersz zbiorczy – przyjmujemy, że został dodany jako ostatni w df_pit
+            if "Zysk NETTO spółki (po PIT)" in df_pit["Wspólnik"].values:
+                zysk_netto_pit = df_pit.loc[df_pit["Wspólnik"] == "Zysk NETTO spółki (po PIT)", "Podatek PIT (zł)"].values[0]
+            else:
+                zysk_netto_pit = 0
+            # Sumujemy PIT dla wspólników (wszystkie wiersze poza wierszem zbiorczym)
+            pit_partner = df_pit[df_pit["Wspólnik"] != "Zysk NETTO spółki (po PIT)"]["Podatek PIT (zł)"].sum()
+            summary_data.append({
+                "Forma": sp + " (PIT)",
+                "Zysk brutto": dochod_spolki_pit,
+                "Podatek CIT": 0,
+                "Podatek PIT": pit_partner,
+                "Podatki Łącznie": pit_partner,
+                "ZUS": 0,
+                "Składka Zdrowotna": 0,
+                "Zysk Netto Działalności": zysk_netto_pit,
+                "Zysk na rękę wspólników": zysk_netto_pit
+            })
+
+        # 3. Podsumowanie dla spółek CIT – Spółka z o.o.
         if not df_zoo.empty:
-            # Dochód spółki z o.o. to (przychody - koszty - księgowość - ewent. wypłata)
-            # Ale do celów finalnej tabelki – weźmy to co mamy
-            for idx in range(len(df_zoo)):
-                sp_name = df_zoo.loc[idx, "Spółka"]
-                podatki_lacznie = df_zoo.loc[idx, "podatki łącznie"]
-                zysk_netto_spolki = df_zoo.loc[idx, "zysk netto spółki"]
-                zysk_wsp_netto = df_zoo.loc[idx, "zysk na rękę wspólników"]
-
-                # ZUS w CIT → brak, bo None w forma_opodatkowania
-                zus_sp_cit_zoo = oblicz_zus(typ_zusu, dochod=0, forma_opodatkowania=None)
-                koszt_zus_sp_cit_zoo = zus_sp_cit_zoo["calosc"]  # raczej 0
-                zysk_po_zus = zysk_netto_spolki - koszt_zus_sp_cit_zoo
-                if zysk_po_zus < 0:
-                    zysk_po_zus = 0
-
-                # "Dochód przed podatkiem" – to w uproszczeniu
-                # realnie: (przychody - koszty - księg. - ewent. wypłata)
-                # Podatek łącznie = CIT + PIT od wypłaty
-                final_table_rows.append({
-                    "Forma": sp_name,
-                    "Dochód przed podatkiem": round(przychody - koszty - koszt_ksieg_spolka, 2),  # uproszczenie
-                    "Całkowite obciążenie podatkowe": round(podatki_lacznie, 2),
-                    "Koszt ZUS": round(koszt_zus_sp_cit_zoo, 2),
-                    "Zysk na rękę spółki": round(zysk_po_zus, 2),
-                    "Zysk wspólników na rękę": round(zysk_wsp_netto, 2)
-                })
-
-                zus_table_rows.append({
-                    "Forma": sp_name,
-                    "Roczne obciążenie ZUS": round(koszt_zus_sp_cit_zoo, 2),
-                    "Zysk przed ZUS": round(zysk_netto_spolki, 2),
-                    "Zysk po ZUS": round(zysk_po_zus, 2)
-                })
-
-        # --- 4) Spółka komandytowa
-        if not df_komandytowa.empty:
-            # Ostatni wiersz = "Suma"
-            row_suma = df_komandytowa.iloc[-1]
-            zysk_netto_sp_kom = float(row_suma["Zysk netto"])  # po PIT
-            zysk_przed_pit_kom = float(row_suma["Zysk przed PIT"])
-            cit_kom = float(row_suma["Podatek CIT"])  # nowa kolumna
-            pit_wspolnikow = float(row_suma["Podatek PIT (19%)"])
-
-            # Dochód przed podatkiem to (przychody - koszty - księgowość)
-            dochod_spolki_kom = przychody - koszty - koszt_ksieg_spolka
-            if dochod_spolki_kom < 0:
-                dochod_spolki_kom = 0
-
-            zus_sp_kom = oblicz_zus(typ_zusu, dochod=dochod_spolki_kom, forma_opodatkowania=None)
-            koszt_zus_sp_kom = zus_sp_kom["calosc"]
-            zysk_po_zus = zysk_netto_sp_kom - koszt_zus_sp_kom
-            if zysk_po_zus < 0:
-                zysk_po_zus = 0
-
-            calkowite_podatki = cit_kom + pit_wspolnikow
-
-            zus_table_rows.append({
-                "Forma": "Spółka komandytowa",
-                "Roczne obciążenie ZUS": round(koszt_zus_sp_kom, 2),
-                "Zysk przed ZUS": round(zysk_netto_sp_kom, 2),
-                "Zysk po ZUS": round(zysk_po_zus, 2)
+            # Przyjmujemy, że df_zoo zawiera tylko jeden wiersz wynikowy
+            row_zoo = df_zoo.iloc[0]
+            summary_data.append({
+                "Forma": row_zoo["Spółka"],
+                "Zysk brutto": dochod_spolki_cit,
+                "Podatek CIT": row_zoo["podatek CIT"],
+                "Podatek PIT": row_zoo["podatek od wypłat (PIT)"],
+                "Podatki Łącznie": row_zoo["podatki łącznie"],
+                "ZUS": 0,
+                "Składka Zdrowotna": 0,
+                "Zysk Netto Działalności": row_zoo.get("zysk spółki po CIT", row_zoo.get("zysk netto spółki")),
+                "Zysk na rękę wspólników": row_zoo["zysk na rękę wspólników"]
             })
 
-            # Dla final_table – "Zysk wspólników na rękę" = zysk po ZUS
-            final_table_rows.append({
-                "Forma": "Spółka komandytowa",
-                "Dochód przed podatkiem": round(dochod_spolki_kom, 2),
-                "Całkowite obciążenie podatkowe": round(calkowite_podatki, 2),
-                "Koszt ZUS": round(zus_sp_kom["calosc"], 2),
-                "Zysk na rękę spółki": round(zysk_po_zus, 2),
-                "Zysk wspólników na rękę": round(zysk_po_zus, 2)
+        # 4. Podsumowanie dla spółek CIT – Spółka komandytowa
+        if "Spółka Komandytowa (CIT)" in spolki_cit:
+            summary_data.append({
+                "Forma": "Spółka Komandytowa (CIT)",
+                "Zysk brutto": dochod_kom,
+                "Podatek CIT": cit_kom,
+                "Podatek PIT": total_pit_od_wyplat,
+                "Podatki Łącznie": cit_kom + total_pit_od_wyplat,
+                "ZUS": 0,
+                "Składka Zdrowotna": 0,
+                "Zysk Netto Działalności": zysk_spolki_netto,
+                "Zysk na rękę wspólników": zysk_na_reke
             })
-        else:
-            pass
 
-        # -------------------------
-        # TABELA ZUS
-        # -------------------------
-        if len(zus_table_rows) > 0:
-            st.markdown("### Tabela obciążeń ZUS (w tym składka zdrowotna)")
-            df_zus = pd.DataFrame(zus_table_rows)
-            st.dataframe(df_zus)
-        else:
-            df_zus = pd.DataFrame()
-            st.info("Brak wybranych form do wyświetlenia obciążeń ZUS.")
+        # Tworzymy zbiorczą tabelkę podsumowującą
+        df_summary = pd.DataFrame(summary_data)
 
-        # -------------------------
-        # TABELA FINALNA
-        # -------------------------
-        if len(final_table_rows) > 0:
-            st.markdown("### Tabela podsumowująca wszystkie formy działalności")
-            df_final = pd.DataFrame(final_table_rows)
-            st.dataframe(df_final)
-        else:
-            df_final = pd.DataFrame()
-            st.info("Brak wybranych form do wyświetlenia w tabeli finalnej.")
+        st.markdown("### Podsumowanie porównawcze")
+        st.dataframe(df_summary, use_container_width=True)
 
-        # -------------------------
-        # WYKRES
-        # -------------------------
-        st.markdown("### Zysk spółki po odliczeniu podatków i składek")
-        if not df_final.empty:
-            fig = px.bar(
-                df_final,
-                x="Forma",
-                y="Zysk na rękę spółki",
-                labels={"x": "Forma działalności", "y": "Zysk na rękę (zł)"},
-                title="Porównanie zysku na rękę (spółki)"
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Brak danych do wykresu.")
+        # --- Wykresy słupkowe ---
+
+        # Wykres: Zysk Netto Spółki
+        fig_netto_spolki = px.bar(
+            df_summary,
+            x="Forma",
+            y="Zysk Netto Działalności",
+            title="Zysk Netto Działalności",
+            labels={"Zysk Netto Spółki": "Zysk Netto Działalności (zł)", "Forma": "Forma działalności"}
+        )
+        st.plotly_chart(fig_netto_spolki, use_container_width=True)
+
+        # Wykres: Zysk na rękę wspólników
+        fig_wspolnicy = px.bar(
+            df_summary,
+            x="Forma",
+            y="Zysk na rękę wspólników",
+            title="Zysk na rękę wspólników",
+            labels={"Zysk na rękę wspólników": "Zysk na rękę wspólników (zł)", "Forma": "Forma działalności"}
+        )
+        st.plotly_chart(fig_wspolnicy, use_container_width=True)
+
+
+
+
+
+
+        # Można stworzyć uproszczoną tabelę finalną; 
+        # tutaj, aby uprościć, pomijamy implementację w szczegółach.
+        # ...
 
         # -------------------------
         # PRZYCISK POBRANIA EXCEL
@@ -870,35 +1025,44 @@ def main():
             with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
                 if not df_jdg.empty:
                     df_jdg.to_excel(writer, sheet_name="JDG", index=False)
-                
+
                 for sp, df_pit in all_sp_pit_tables.items():
                     if not df_pit.empty:
                         nazwa_sheet = sp.replace(" ", "_").replace(".", "")
                         df_pit.to_excel(writer, sheet_name=nazwa_sheet, index=False)
-                
+
                 if not df_zoo.empty:
                     df_zoo.to_excel(writer, sheet_name="Sp_zoo", index=False)
-                
+
                 if not df_komandytowa.empty:
-                    df_komandytowa.to_excel(writer, sheet_name="Sp_komandytowa", index=False)
-                
-                if not df_zus.empty:
-                    df_zus.to_excel(writer, sheet_name="ZUS", index=False)
-                
-                # Check if df_final exists and is not empty
-                if  not df_final.empty:
-                    df_final.to_excel(writer, sheet_name="FINAL", index=False)
-            
+                    df_komandytowa.to_excel(writer, sheet_name="Komp + Komand", index=False)
+
+                df_sp_koman_df = pd.DataFrame(df_sp_koman)
+                if not df_sp_koman_df.empty:
+                    df_sp_koman_df.to_excel(writer, sheet_name="Sp_komandytowa", index=False)
+
+
+
+                if not df_summary.empty:
+                    df_summary.to_excel(writer, sheet_name="Podsumowanie", index=False)
+
+                workbook = writer.book
+                # ZMIANA WG FEEDBACKU #9
+                # Rozszerzamy szerokość kolumn
+                for sheet_name in writer.sheets:
+                    worksheet = writer.sheets[sheet_name]
+                    worksheet.set_column("A:Z", 25)
+
             output.seek(0)
             return output
 
-        # Create the download button
         st.download_button(
             label="Pobierz raport Excel",
-            data=generuj_plik_excel(),  # Call the function to get bytes
+            data=generuj_plik_excel(),
             file_name="raport.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
+
 
 
 if __name__ == "__main__":
