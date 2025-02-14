@@ -260,9 +260,9 @@ def main():
 
     dochod = max(przychody - koszty, 0)
 
-    st.success(f"Przychody roczne: {przychody} zł")
-    st.success(f"Koszty roczne: {koszty} zł")
-    st.success(f"Dochód (brutto): {dochod} zł")
+    st.info(f"Przychody roczne: {przychody} zł")
+    st.info(f"Koszty roczne: {koszty} zł")
+    st.info(f"Dochód (brutto): {dochod} zł")
 
     # Koszty księgowości
     # ZMIANA WG FEEDBACKU #2:
@@ -280,6 +280,15 @@ def main():
         step=100.0,
         value=4800.0
     )
+
+    zysk_po_ksieg_jdg = max(przychody - koszty - koszt_ksieg_jdg, 0)
+    st.success(f"Zysk po księgowości JDG: {zysk_po_ksieg_jdg} zł")
+
+
+    zysk_po_ksieg_spolka = max(przychody - koszty - koszt_ksieg_spolka, 0)
+    st.success(f"Zysk po księgowości spółki: {zysk_po_ksieg_spolka} zł")
+
+
 
     typ_zusu = st.selectbox(
         "Wybierz rodzaj ZUS:",
@@ -696,51 +705,71 @@ def main():
                 if zysk_po_cit < 0:
                     zysk_po_cit = 0
 
+           
                 # PIT od wypłat
                 total_pit_od_wyplat = 0
+
+                # Sumujemy wypłaty typu "skala" oraz zbieramy pozostałe wypłaty do dalszego przetwarzania
+                suma_skala = 0
+                stawki_skala = None
+                skladka_skala = None
+                debug_info = []
+
+                inne_wyplaty = []  # lista wypłat innych niż "skala"
+
                 for rodz, kwota_wyp in wyplaty_dict.items():
-                    rodzaj, stawki, skladka_zdrow = oblicz_podatek_od_wyplaty(
-                        rodz, kwota_wyp, maly_podatnik_spolka, cit_estonski=False
-                    )
+                    typ, stawki, skladka = oblicz_podatek_od_wyplaty(rodz, kwota_wyp, maly_podatnik_spolka, cit_estonski=False)
+                    if typ == "skala":
+                        suma_skala += kwota_wyp
+                        stawki_skala = stawki  # zakładamy, że dla wypłat "skala" stawki są identyczne
+                        skladka_skala = skladka
+                        debug_info.append(f"Wypłata '{rodz}': kwota = {kwota_wyp} zł, stawki = {stawki}, składka = {skladka}")
+                    else:
+                        # Zapisujemy wypłaty inne niż "skala" do dalszego przetwarzania
+                        inne_wyplaty.append((rodz, kwota_wyp, stawki, skladka))
+
+                st.write("[DEBUG] Szczegóły wypłat typu 'skala':", debug_info)
+                st.write(f"[DEBUG] Łączna suma wypłat typu 'skala': {suma_skala} zł")
+
+                # Obliczamy PIT dla łącznej kwoty wypłat "skala"
+                if stawki_skala is not None:
+                    if suma_skala <= 120000:
+                        pit_skala = suma_skala * stawki_skala[0]
+                    else:
+                        pit_skala = 120000 * stawki_skala[0] + (suma_skala - 120000) * stawki_skala[1]
+                    if skladka_skala:
+                        pit_skala += suma_skala * skladka_skala
+                    st.write(f"[DEBUG] Obliczony PIT wg skali dla łącznej kwoty {suma_skala} zł wynosi: {pit_skala} zł")
+                else:
+                    pit_skala = 0
+
+                total_pit_od_wyplat += pit_skala
+
+                # Przetwarzamy pozostałe typy wypłat (np. "ryczalt", "dywidenda", "faktura_jdg" itd.)
+                for rodz, kwota_wyp, stawki, skladka in inne_wyplaty:
                     pit_local = 0
-                    if rodzaj == "skala":
-                        # sumarycznie liczymy
-                        # do 120k 12%, pow. 120k 32%
-                        if kwota_wyp <= 120000:
-                            pit_local = kwota_wyp * stawki[0]
-                        else:
-                            pit_local = 120000 * stawki[0] + (kwota_wyp - 120000) * stawki[1]
-                        if skladka_zdrow:
-                            pit_local += kwota_wyp * skladka_zdrow
-                    elif rodzaj == "ryczalt":
+                    if rodz == "ryczalt":
                         if kwota_wyp <= 100000:
                             pit_local = kwota_wyp * stawki[0]
                         else:
                             pit_local = 100000 * stawki[0] + (kwota_wyp - 100000) * stawki[1]
-                    elif rodzaj == "dywidenda":
-                        pit_local = kwota_wyp * stawki[0]
-                        # ZMIANA WG FEEDBACKU:
-                        # Zwolnienie 50% do 60k rocznie – tzw. PIT-0 dla dywidend 
-                        # (dla akcjonariuszy, do 60k).
-                        # Tu uproszczenie: 
-                        # 1) obliczamy najpierw kwotę zwolnienia (50% kwoty, max 60k)
-                        # 2) odejmujemy od kwoty_wyp
-                        # 3) od tego liczymy 19%
-                        # Przykład: 200k -> 60k zwolnione -> opodatk. 140k
+                    elif rodz == "dywidenda":
+                        # Najpierw obliczamy kwotę zwolnienia (50% kwoty, maksymalnie 60k)
                         base = kwota_wyp
                         possible_exempt = 0.5 * base
                         if possible_exempt > 60000:
                             possible_exempt = 60000
-                        opodatkowana_podstawa = base - possible_exempt
-                        if opodatkowana_podstawa < 0:
-                            opodatkowana_podstawa = 0
-                        pit_local = opodatkowana_podstawa * 0.19
-
-                    elif rodzaj == "faktura_jdg":
+                        taxable = base - possible_exempt
+                        if taxable < 0:
+                            taxable = 0
+                        pit_local = taxable * 0.19
+                    elif rodz == "faktura_jdg":
                         pit_local = kwota_wyp * stawki[0]
                     else:
-                        # inne
                         pit_local = kwota_wyp * stawki[0]
+
+                    total_pit_od_wyplat += pit_local
+
 
                     total_pit_od_wyplat += pit_local
 
@@ -777,7 +806,11 @@ def main():
             dochod_kom = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
             if dochod_kom < 0:
                 dochod_kom = 0
-
+            # Oblicz składki ZUS dla spółki komandytowej (analogicznie jak dla JDG)
+            zus_kom = oblicz_zus(typ_zusu, dochod_kom, forma_opodatkowania="skala")
+            minimalna_skladka_zdrowotna = 770 * 12  # 770 zł/miesięcznie
+            if zus_kom["skladka_zdrowotna"] < minimalna_skladka_zdrowotna:
+                zus_kom["skladka_zdrowotna"] = minimalna_skladka_zdrowotna
             # Wybór CIT estońskiego lub klasycznego – tak jak dla sp. z o.o.
             if cit_estonski:
                 suma_wyplat = sum(wyplaty_dict.values())
@@ -972,8 +1005,8 @@ def main():
                 "Podatek CIT": cit_kom,
                 "Podatek PIT": total_pit_od_wyplat,
                 "Podatki Łącznie": cit_kom + total_pit_od_wyplat,
-                "ZUS": 0,
-                "Składka Zdrowotna": 0,
+                "ZUS": zus_kom["koszt_zus"],
+                "Składka Zdrowotna": minimalna_skladka_zdrowotna,
                 "Zysk Netto Działalności": zysk_spolki_netto,
                 "Zysk na rękę wspólników": zysk_na_reke
             })
