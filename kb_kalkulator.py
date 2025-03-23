@@ -5,6 +5,9 @@ import plotly.express as px
 import io
 from typing import Optional
 
+
+
+
 st.set_page_config(
     layout="wide",
     page_title="Kalkulator Opłacalności Formy Opodatkowania",
@@ -236,6 +239,7 @@ def oblicz_zus(
 def main():
     st.title("Kalkulator Opłacalności Formy Opodatkowania")
 
+
     # ------------------------------
     #   PRZYCHODY, KOSZTY
     #   ZMIANA WG FEEDBACKU #1:
@@ -288,6 +292,8 @@ def main():
     zysk_po_ksieg_spolka = max(przychody - koszty - koszt_ksieg_spolka, 0)
     st.success(f"Zysk po księgowości spółki: {zysk_po_ksieg_spolka} zł")
 
+    zysk_po_księg_estocit = max(przychody - koszty - 2 * koszt_ksieg_spolka, 0)
+    st.success(f"Zysk po księgowości spółki na cicie estońskim: {zysk_po_księg_estocit} zł")
 
 
     typ_zusu = st.selectbox(
@@ -484,6 +490,7 @@ def main():
             dochod_jdg_po_ksieg = 0
 
         # SKALA
+        
         if "Skala podatkowa" in formy_jdg:
             pit_skala = oblicz_podatek_skala(
                 dochod_jdg_po_ksieg,
@@ -560,6 +567,7 @@ def main():
             pit_sum = 0
 
             if forma_opod == "ryczałt":
+                zus_pit = oblicz_zus(typ_zusu, zysk_po_ksieg_spolka, forma_opodatkowania="ryczałt")
                 stawka = ryczalt_dla_pit / 100
                 pit_spolki_rycz = dochod_spolki_pit * stawka - ulgi_podatkowe
                 pit_spolki_rycz = max(pit_spolki_rycz, 0)
@@ -572,6 +580,7 @@ def main():
                         "Podatek PIT (zł)": round(pit_wsp, 2)
                     })
             elif forma_opod == "skala":
+                zus_pit = oblicz_zus(typ_zusu, zysk_po_ksieg_spolka, forma_opodatkowania="skala")
                 # Skala PIT, ewentualnie wspolne_rozliczenie?
                 # Dla spółek PIT przy wspólnikach raczej każdy rozlicza się osobno.
                 # Kod tu liczy prosto:
@@ -584,6 +593,7 @@ def main():
                         "Podatek PIT (zł)": round(pit_wsp, 2)
                     })
             elif forma_opod == "liniowy":
+                zus_pit = oblicz_zus(typ_zusu, zysk_po_ksieg_spolka, forma_opodatkowania="liniowy")
                 # Podatek 19%
                 for i, udz in enumerate(udzialy_list):
                     czesc_wsp = dochod_spolki_pit * (udz / 100)
@@ -646,6 +656,7 @@ def main():
                 dochod_spolki_cit = 0
 
             if cit_estonski:
+                dochod_spolki_cit = (przychody - koszty - 2* koszt_ksieg_spolka) - koszty_wyplat
                 # CIT Estoński
                 cit_zaplacony, info_esto = oblicz_cit_estonski(
                     dochod_spolki_cit,
@@ -705,7 +716,7 @@ def main():
                 if zysk_po_cit < 0:
                     zysk_po_cit = 0
 
-           
+        
                 # PIT od wypłat
                 total_pit_od_wyplat = 0
 
@@ -734,16 +745,16 @@ def main():
                 # Obliczamy PIT dla łącznej kwoty wypłat "skala"
                 if stawki_skala is not None:
                     if suma_skala <= 120000:
-                        pit_skala = suma_skala * stawki_skala[0]
+                        spit_skala = suma_skala * stawki_skala[0]
                     else:
-                        pit_skala = 120000 * stawki_skala[0] + (suma_skala - 120000) * stawki_skala[1]
+                        spit_skala = 120000 * stawki_skala[0] + (suma_skala - 120000) * stawki_skala[1]
                     if skladka_skala:
-                        pit_skala += suma_skala * skladka_skala
-                    st.write(f"[DEBUG] Obliczony PIT wg skali dla łącznej kwoty {suma_skala} zł wynosi: {pit_skala} zł")
+                        spit_skala += suma_skala * skladka_skala
+                    st.write(f"[DEBUG] Obliczony PIT wg skali dla łącznej kwoty {suma_skala} zł wynosi: {spit_skala} zł")
                 else:
-                    pit_skala = 0
+                    spit_skala = 0
 
-                total_pit_od_wyplat += pit_skala
+                total_pit_od_wyplat += spit_skala
 
                 # Przetwarzamy pozostałe typy wypłat (np. "ryczalt", "dywidenda", "faktura_jdg" itd.)
                 for rodz, kwota_wyp, stawki, skladka in inne_wyplaty:
@@ -813,6 +824,7 @@ def main():
                 zus_kom["skladka_zdrowotna"] = minimalna_skladka_zdrowotna
             # Wybór CIT estońskiego lub klasycznego – tak jak dla sp. z o.o.
             if cit_estonski:
+                dochod_kom = (przychody - koszty - 2* koszt_ksieg_spolka) - koszty_wyplat
                 suma_wyplat = sum(wyplaty_dict.values())
                 cit_kom, info_esto = oblicz_cit_estonski(
                     dochod_kom,
@@ -975,10 +987,10 @@ def main():
                 "Podatek CIT": 0,
                 "Podatek PIT": pit_partner,
                 "Podatki Łącznie": pit_partner,
-                "ZUS": 0,
-                "Składka Zdrowotna": 0,
-                "Zysk Netto Działalności": zysk_netto_pit,
-                "Zysk na rękę wspólników": zysk_netto_pit
+                "ZUS": zus_pit["koszt_zus"],
+                "Składka Zdrowotna": zus_pit["skladka_zdrowotna"],
+                "Zysk Netto Działalności": zysk_netto_pit - zus_pit["koszt_zus"] - zus_pit["skladka_zdrowotna"],
+                "Zysk na rękę wspólników": zysk_netto_pit - zus_pit["koszt_zus"] - zus_pit["skladka_zdrowotna"]
             })
 
         # 3. Podsumowanie dla spółek CIT – Spółka z o.o.
@@ -991,23 +1003,23 @@ def main():
                 "Podatek CIT": row_zoo["podatek CIT"],
                 "Podatek PIT": row_zoo["podatek od wypłat (PIT)"],
                 "Podatki Łącznie": row_zoo["podatki łącznie"],
-                "ZUS": 0,
-                "Składka Zdrowotna": 0,
-                "Zysk Netto Działalności": row_zoo.get("zysk spółki po CIT", row_zoo.get("zysk netto spółki")),
+                "ZUS": zus_kom["koszt_zus"],
+                "Składka Zdrowotna": minimalna_skladka_zdrowotna,
+                "Zysk Netto Działalności": row_zoo.get("zysk spółki po CIT", row_zoo.get("zysk netto spółki")) - zus_kom["koszt_zus"] - minimalna_skladka_zdrowotna,
                 "Zysk na rękę wspólników": row_zoo["zysk na rękę wspólników"]
             })
 
         # 4. Podsumowanie dla spółek CIT – Spółka komandytowa
         if "Spółka Komandytowa (CIT)" in spolki_cit:
             summary_data.append({
-                "Forma": "Spółka Komandytowa (CIT)",
+                "Forma": "Spółka Komandytowa",
                 "Zysk brutto": dochod_kom,
                 "Podatek CIT": cit_kom,
                 "Podatek PIT": total_pit_od_wyplat,
                 "Podatki Łącznie": cit_kom + total_pit_od_wyplat,
                 "ZUS": zus_kom["koszt_zus"],
                 "Składka Zdrowotna": minimalna_skladka_zdrowotna,
-                "Zysk Netto Działalności": zysk_spolki_netto,
+                "Zysk Netto Działalności": zysk_spolki_netto - zus_kom["koszt_zus"] - minimalna_skladka_zdrowotna,
                 "Zysk na rękę wspólników": zysk_na_reke
             })
 
@@ -1095,6 +1107,7 @@ def main():
             file_name="raport.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
+
 
 
 
