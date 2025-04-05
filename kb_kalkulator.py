@@ -1218,6 +1218,11 @@ def main():
             # -------------------------
             # PRZYCISK POBRANIA EXCEL
             # -------------------------
+            # Initialize all possible DataFrames (even if empty)
+            df_komandytowa = pd.DataFrame()  # Add this line
+            df_jdg = pd.DataFrame()
+            df_zoo = pd.DataFrame()
+            # ... initialize other DataFrames as needed ...
             st.subheader("Pobierz raport w Excel")
 
             def generuj_plik_excel():
