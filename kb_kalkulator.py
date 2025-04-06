@@ -934,23 +934,23 @@ def main():
                 st.subheader("Wyniki - Spółka z o.o.")
                 st.dataframe(df_zoo, use_container_width=True)
 
-        if "Spółka Komandytowa (CIT)" not in spolki_cit:
-        # Ujęcie kosztów wypłat (dla wybranych rodzajów wypłat)
-            koszty_wyplat = 0
-            for rodz in rodzaje_wyplat:
-                if rodz in ["powołanie do zarządu", "umowa o pracę"]:
-                    koszty_wyplat += wyplaty_dict[rodz]
-            dochod_kom = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
-            if dochod_kom < 0:
-                dochod_kom = 0
+            if "Spółka Komandytowa (CIT)" not in spolki_cit:
+            # Ujęcie kosztów wypłat (dla wybranych rodzajów wypłat)
+                koszty_wyplat = 0
+                for rodz in rodzaje_wyplat:
+                    if rodz in ["powołanie do zarządu", "umowa o pracę"]:
+                        koszty_wyplat += wyplaty_dict[rodz]
+                dochod_kom = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
+                if dochod_kom < 0:
+                    dochod_kom = 0
 
-            zus_kom = oblicz_zus(typ_zusu, dochod_kom, forma_opodatkowania="skala")
-            minimalna_skladka_zdrowotna = 770 * 12  # 770 zł/miesięcznie
-            if zus_kom["skladka_zdrowotna"] < minimalna_skladka_zdrowotna:
-                zus_kom["skladka_zdrowotna"] = minimalna_skladka_zdrowotna
+                zus_kom = oblicz_zus(typ_zusu, dochod_kom, forma_opodatkowania="skala")
+                minimalna_skladka_zdrowotna = 770 * 12  # 770 zł/miesięcznie
+                if zus_kom["skladka_zdrowotna"] < minimalna_skladka_zdrowotna:
+                    zus_kom["skladka_zdrowotna"] = minimalna_skladka_zdrowotna
 
-            # 3b) Spółka komandytowa (CIT)
-            # ===== ZAMIENIONY FRAGMENT DLA SPÓŁKI KOMANDYTOWEJ (CIT) =====
+                # 3b) Spółka komandytowa (CIT)
+                # ===== ZAMIENIONY FRAGMENT DLA SPÓŁKI KOMANDYTOWEJ (CIT) =====
             if "Spółka Komandytowa (CIT)" in spolki_cit:
                 # Ujęcie kosztów wypłat (dla wybranych rodzajów wypłat)
                 koszty_wyplat = 0
