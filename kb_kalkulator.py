@@ -46,6 +46,7 @@ emails_list = [
     'k.maruszak@kancelaria-klb.pl',
     'j.kalus@kancelaria-klb.pl',
     'a.wszolek@kancelaria-klb.pl',
+    'wojciech7951@gmail.com'
 ]
 
 
@@ -659,13 +660,13 @@ def main():
             zoo_rows = []
             df_zoo = pd.DataFrame()  # sp. z o.o.
             df_komandytowa = pd.DataFrame()  # sp. komandyt.
-
-
+            
             print(udzialy_list)
             # 3a) Spółka z o.o.
             if "Spółka z o.o. (CIT)" in spolki_cit:
                 # Suma wypłat
                 suma_wyplat = sum(wyplaty_dict.values())
+                
 
                 # Dla CIT klasycznego od dochodu odejmujemy
                 # jedynie te wypłaty, które są KOSZTEM SPÓŁKI
@@ -933,7 +934,21 @@ def main():
                 st.subheader("Wyniki - Spółka z o.o.")
                 st.dataframe(df_zoo, use_container_width=True)
 
-        
+        if "Spółka Komandytowa (CIT)" not in spolki_cit:
+        # Ujęcie kosztów wypłat (dla wybranych rodzajów wypłat)
+            koszty_wyplat = 0
+            for rodz in rodzaje_wyplat:
+                if rodz in ["powołanie do zarządu", "umowa o pracę"]:
+                    koszty_wyplat += wyplaty_dict[rodz]
+            dochod_kom = (przychody - koszty - koszt_ksieg_spolka) - koszty_wyplat
+            if dochod_kom < 0:
+                dochod_kom = 0
+
+            zus_kom = oblicz_zus(typ_zusu, dochod_kom, forma_opodatkowania="skala")
+            minimalna_skladka_zdrowotna = 770 * 12  # 770 zł/miesięcznie
+            if zus_kom["skladka_zdrowotna"] < minimalna_skladka_zdrowotna:
+                zus_kom["skladka_zdrowotna"] = minimalna_skladka_zdrowotna
+
             # 3b) Spółka komandytowa (CIT)
             # ===== ZAMIENIONY FRAGMENT DLA SPÓŁKI KOMANDYTOWEJ (CIT) =====
             if "Spółka Komandytowa (CIT)" in spolki_cit:
@@ -1242,9 +1257,10 @@ def main():
                     if not df_komandytowa.empty:
                         df_komandytowa.to_excel(writer, sheet_name="Komp + Komand", index=False)
 
-                    df_sp_koman_df = pd.DataFrame(df_sp_koman)
-                    if not df_sp_koman_df.empty:
-                        df_sp_koman_df.to_excel(writer, sheet_name="Sp_komandytowa", index=False)
+                    if "Spółka Komandytowa (CIT)" in spolki_cit:
+                        df_sp_koman_df = pd.DataFrame(df_sp_koman)
+                        if not df_sp_koman_df.empty:
+                            df_sp_koman_df.to_excel(writer, sheet_name="Sp_komandytowa", index=False)
 
 
 
