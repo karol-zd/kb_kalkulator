@@ -740,13 +740,14 @@ def main():
                         "zysk na rękę wspólników": round(zysk_wspolnicy_na_reke, 2)
                     })
 
+                    
                     # CIT klasyczny____________________________________________________________________________________________________________
                     cit_klasyczny_val = oblicz_cit_klasyczny(
-                        dochod_spolki_cit,
+                        dochod_spolki_cit + koszt_ksieg_spolka ,   #w cicie jest inny dochod spolki wiec tak musiałem dodać aby sie zniwelowało
                         maly_podatnik_spolka,
                         0
                     )
-                    zysk_po_cit = dochod_spolki_cit - cit_klasyczny_val
+                    zysk_po_cit = dochod_spolki_cit - cit_klasyczny_val + koszt_ksieg_spolka
                     if zysk_po_cit < 0:
                         zysk_po_cit = 0
 
@@ -831,7 +832,7 @@ def main():
                         "podatek CIT": round(cit_klasyczny_val, 2),
                         "podatek od wypłat (PIT)": round(total_pit_od_wyplat, 2),
                         "podatki łącznie": round(podatki_lacznie, 2),
-                        "zysk netto spółki": round(zysk_netto_spolki, 2),
+                        "zysk spółki po CIT": round(zysk_netto_spolki, 2),
                         "zysk na rękę wspólników": round(zysk_wspolnicy_na_reke, 2)
                     })
                 else:
@@ -1156,13 +1157,13 @@ def main():
                 summary_data.append({
                     "Forma": 'Spółka z o.o. na klasycznym CIT',
                     "Zysk brutto": dochod_spolki_cit + koszt_ksieg_spolka,
-                    "Podatek CIT": ' ',
-                    "Podatek PIT": '',
-                    "Podatki Łącznie": '',
+                    "Podatek CIT": cit_klasyczny_val,
+                    "Podatek PIT": zoo_rows[1]["podatek od wypłat (PIT)"],
+                    "Podatki Łącznie": zoo_rows[1]["podatki łącznie"],
                     "ZUS": zus_kom["koszt_zus"],
                     "Składka Zdrowotna": minimalna_skladka_zdrowotna,
-                    "Zysk Netto Działalności": '',
-                    "Zysk na rękę wspólników": ''
+                    "Zysk Netto Działalności": zoo_rows[1]["zysk spółki po CIT"] - zus_kom["koszt_zus"] - minimalna_skladka_zdrowotna,
+                    "Zysk na rękę wspólników": zoo_rows[1]["zysk na rękę wspólników"]
                 })
 
             # 4. Podsumowanie dla spółek CIT – Spółka komandytowa
@@ -1183,13 +1184,13 @@ def main():
                 summary_data.append({
                     "Forma": 'Spółka Komandytowa na klasycznym CIT',
                     "Zysk brutto": dochod_kom + koszt_ksieg_spolka,
-                    "Podatek CIT": ' ',
-                    "Podatek PIT": '',
-                    "Podatki Łącznie": '',
+                    "Podatek CIT": cit_klasyczny_val,
+                    "Podatek PIT": total_pit_od_wyplat,
+                    "Podatki Łącznie": total_pit_od_wyplat + cit_klasyczny_val,
                     "ZUS": zus_kom["koszt_zus"],
                     "Składka Zdrowotna": minimalna_skladka_zdrowotna,
-                    "Zysk Netto Działalności": '',
-                    "Zysk na rękę wspólników": ''
+                    "Zysk Netto Działalności": (dochod_kom + koszt_ksieg_spolka) - zus_kom["koszt_zus"] - minimalna_skladka_zdrowotna -  cit_klasyczny_val ,
+                    "Zysk na rękę wspólników": zysk_na_reke
                 })
 
 
@@ -1220,8 +1221,6 @@ def main():
                 labels={"Zysk na rękę wspólników": "Zysk na rękę wspólników (zł)", "Forma": "Forma działalności"}
             )
             st.plotly_chart(fig_wspolnicy, use_container_width=True)
-
-
 
 
 
