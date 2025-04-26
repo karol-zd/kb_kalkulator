@@ -1153,7 +1153,7 @@ def main():
                     "Zysk na rękę wspólników": row_zoo["zysk na rękę wspólników"]
                 })
 
-            if cit_estonski:
+            if cit_estonski and not df_zoo.empty:
                 summary_data.append({
                     "Forma": 'Spółka z o.o. na klasycznym CIT',
                     "Zysk brutto": dochod_spolki_cit + koszt_ksieg_spolka,
