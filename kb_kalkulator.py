@@ -270,10 +270,25 @@ def oblicz_zus(
 
 
 def main():
-    st.title("Kalkulator Opłacalności Formy Opodatkowania")
+    # === DOMYŚLNE WARTOŚCI ZMIENNYCH (zabezpieczenie przed UnboundLocalError) ===
+    zysk_na_reke = 0.0
+    cit_kom = 0.0
+    dochod_kom = 0.0
+    total_pit_od_wyplat = 0.0
+    cit_klasyczny_val = 0.0
+    zysk_spolki_netto = 0.0
+    minimalna_skladka_zdrowotna = 0.0
+    pit_skala = 0.0
+    pit_lin = 0.0
+    pit_ryczalt = 0.0
+    dochod_jdg_po_ksieg = 0.0
+    dochod_spolki_pit = 0.0
+    dochod_spolki_cit = 0.0
 
-    if is_logged_in == True and st.experimental_user.get("email_verified") and st.experimental_user.get("email") in emails_list:
-    
+    st.title("Kalkulator Opłacalności Formy Opodatkowania")
+    # bez logowania przez google na czas testów, potem wystarczy uruchomić kod poniżej a ten jeszcze niżej usunąć
+    # if is_logged_in == True and st.experimental_user.get("email_verified") and st.experimental_user.get("email") in emails_list:
+    if is_logged_in ==True or False:
     # ------------------------------
     #   PRZYCHODY, KOSZTY
     #   ZMIANA WG FEEDBACKU #1:
