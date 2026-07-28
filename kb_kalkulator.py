@@ -288,7 +288,9 @@ def main():
     st.title("Kalkulator Opłacalności Formy Opodatkowania")
     # bez logowania przez google na czas testów, potem wystarczy uruchomić kod poniżej a ten jeszcze niżej usunąć
     # if is_logged_in == True and st.user.get("email_verified") and st.user.get("email") in emails_list:
-    if is_logged_in ==True or False:
+    b=0
+    a=b
+    if a==0: #taki warunek zeby zachować indentacje
     # ------------------------------
     #   PRZYCHODY, KOSZTY
     #   ZMIANA WG FEEDBACKU #1:
@@ -1298,11 +1300,10 @@ def main():
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
-    elif is_logged_in == True and st.user.get("email_verified") and st.user.get("email") not in emails_list:
-        st.warning("Twoje konto nie ma dostępu do tej aplikacji :/")
-    else:
-        st.info("Zaloguj się na konto google które ma dostęp do tej aplikacji.")
-
+    #elif is_logged_in == True and st.user.get("email_verified") and st.user.get("email") not in emails_list:
+        #st.warning("Twoje konto nie ma dostępu do tej aplikacji :/")
+    #else:
+        #st.info("Zaloguj się na konto google które ma dostęp do tej aplikacji.")
 
 
 if __name__ == "__main__":
