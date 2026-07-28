@@ -13,11 +13,11 @@ st.set_page_config(
     page_icon="📈",
     initial_sidebar_state='expanded'
 )
-if not st.experimental_user.get("is_logged_in"):
-    if st.button("Zaloguj się"):
-        st.login("google")
+#if not st.user.get("is_logged_in"):
+#    if st.button("Zaloguj się"):
+#        st.login("google")
 
-is_logged_in = st.experimental_user.get("is_logged_in")
+is_logged_in = st.user.get("is_logged_in")
 
 def is_valid_image(url):
     try:
@@ -26,16 +26,16 @@ def is_valid_image(url):
     except:
         return False
 
-if is_logged_in == True and st.experimental_user.get("email_verified"):
+#if is_logged_in == True and st.user.get("email_verified"):
     with st.sidebar:
-        user_picture = st.experimental_user.picture
+        user_picture = st.user.picture
         fallback_image = "kb_logo_tsp.png" 
 
         # Choose avatar based on availability
         avatar = user_picture if is_valid_image(user_picture) else fallback_image
 
         st.image(avatar, width=100)
-        st.text(f"{st.experimental_user.name}")
+        st.text(f"{st.user.name}")
         if st.button("Logout"):
             st.logout()
 
@@ -287,7 +287,7 @@ def main():
 
     st.title("Kalkulator Opłacalności Formy Opodatkowania")
     # bez logowania przez google na czas testów, potem wystarczy uruchomić kod poniżej a ten jeszcze niżej usunąć
-    # if is_logged_in == True and st.experimental_user.get("email_verified") and st.experimental_user.get("email") in emails_list:
+    # if is_logged_in == True and st.user.get("email_verified") and st.user.get("email") in emails_list:
     if is_logged_in ==True or False:
     # ------------------------------
     #   PRZYCHODY, KOSZTY
@@ -1298,7 +1298,7 @@ def main():
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
-    elif is_logged_in == True and st.experimental_user.get("email_verified") and st.experimental_user.get("email") not in emails_list:
+    elif is_logged_in == True and st.user.get("email_verified") and st.user.get("email") not in emails_list:
         st.warning("Twoje konto nie ma dostępu do tej aplikacji :/")
     else:
         st.info("Zaloguj się na konto google które ma dostęp do tej aplikacji.")
